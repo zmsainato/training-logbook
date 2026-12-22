@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Training Logbook</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #f97316;
+      --accent-hover: #ea580c;
+      --accent-soft: rgba(249, 115, 22, 0.15);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      max-width: 1150px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    h1 { font-size: 1.5rem; font-weight: 700; }
+    .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    select, button {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .charts-grid {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    @media (max-width: 800px) { .charts-grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .kpi-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .kpi-value { font-size: 1.8rem; font-weight: 700; margin-top: 6px; color: var(--accent); }
+    .chart-box { height: 260px; position: relative; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; }
+    .badge {
+      background: var(--accent-soft);
+      color: var(--accent);
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Strava Training Logbook</h1>
+      <p id="syncStatus" style="color: var(--muted); font-size: 0.85rem; margin-top: 4px;">Auto-synced daily at 8:00 PM</p>
+    </div>
+    <div class="controls">
+      <select id="athleteFilter"><option value="ALL">All Athletes</option></select>
+      <select id="sportFilter"><option value="ALL">All Activities</option></select>
+      <button id="syncBtn" class="primary" onclick="triggerSync()">Sync Now</button>
+    </div>
+  </header>
+
+  <div class="kpi-grid">
+    <div class="card"><div class="kpi-label">Total Workouts</div><div class="kpi-value" id="kpiCount">0</div></div>
+    <div class="card"><div class="kpi-label">Total Distance</div><div class="kpi-value" id="kpiMiles">0 mi</div></div>
+    <div class="card"><div class="kpi-label">Moving Time</div><div class="kpi-value" id="kpiHours">0 hrs</div></div>
+    <div class="card"><div class="kpi-label">Avg Run Pace</div><div class="kpi-value" id="kpiPace">--</div></div>
+  </div>
+
+  <div class="charts-grid">
+    <div class="card"><div class="chart-box"><canvas id="weeklyChart"></canvas></div></div>
+    <div class="card"><div class="chart-box"><canvas id="splitChart"></canvas></div></div>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Athlete</th>
+          <th>Workout</th>
+          <th>Type</th>
+          <th>Distance</th>
+          <th>Time</th>
+          <th>Avg HR</th>
+        </tr>
+      </thead>
+      <tbody id="workoutRows"></tbody>
+    </table>
+  </div>
+
+  <script>
+    let allWorkouts = [];
+    let barChart = null;
+    let doughnutChart = null;
+
+    async function loadData() {
+      const res = await fetch('/workouts.json?t=' + Date.now());
+      allWorkouts = await res.json();
+
+      const athleteSel = document.getElementById('athleteFilter');
+      const currentAthlete = athleteSel.value;
+      athleteSel.innerHTML = '<option value="ALL">All Athletes</option>';
+      [...new Set(allWorkouts.map(w => w.athlete))].forEach(a => {
+        const opt = document.createElement('option');
+        opt.value = a; opt.textContent = a;
+        athleteSel.appendChild(opt);
+      });
+      athleteSel.value = currentAthlete || 'ALL';
+
+      const sportSel = document.getElementById('sportFilter');
+      const currentSport = sportSel.value;
+      sportSel.innerHTML = '<option value="ALL">All Activities</option>';
+      [...new Set(allWorkouts.map(w => w.sport_type))].forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s; opt.textContent = s;
+        sportSel.appendChild(opt);
+      });
+      sportSel.value = currentSport || 'ALL';
+
+      render();
+    }
+
+    async function triggerSync() {
+      const btn = document.getElementById('syncBtn');
+      const status = document.getElementById('syncStatus');
+      btn.disabled = true;
+      btn.textContent = 'Syncing...';
+      try {
+        const res = await fetch('/sync');
+        const data = await res.json();
+        status.textContent = data.message || 'Synced just now';
+        await loadData();
+      } catch (e) {
+        status.textContent = 'Sync check failed — ensure launcher is running';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Sync Now';
+      }
+    }
+
+    function render() {
+      const athlete = document.getElementById('athleteFilter').value;
+      const sport = document.getElementById('sportFilter').value;
+
+      const filtered = allWorkouts.filter(w =>
+        (athlete === 'ALL' || w.athlete === athlete) &&
+        (sport === 'ALL' || w.sport_type === sport)
+      );
+
+      const totalMiles = filtered.reduce((sum, w) => sum + Number(w.distance_miles || 0), 0);
+      const totalMins = filtered.reduce((sum, w) => sum + Number(w.moving_time_min || 0), 0);
+
+      const runs = filtered.filter(w => w.sport_type === 'Run' && w.distance_miles > 0);
+      const runMiles = runs.reduce((s, w) => s + Number(w.distance_miles), 0);
+      const runMins = runs.reduce((s, w) => s + Number(w.moving_time_min), 0);
+
+      let paceText = '--';
+      if (runMiles > 0) {
+        const paceDec = runMins / runMiles;
+        const mins = Math.floor(paceDec);
+        const secs = Math.round((paceDec - mins) * 60).toString().padStart(2, '0');
+        paceText = `${mins}:${secs} /mi`;
+      }
+
+      document.getElementById('kpiCount').textContent = filtered.length;
+      document.getElementById('kpiMiles').textContent = `${totalMiles.toFixed(1)} mi`;
+      document.getElementById('kpiHours').textContent = `${(totalMins / 60).toFixed(1)} hrs`;
+      document.getElementById('kpiPace').textContent = paceText;
+
+      document.getElementById('workoutRows').innerHTML = filtered.map(w => `
+        <tr>
+          <td>${w.date}</td>
+          <td>${w.athlete}</td>
+          <td><strong>${w.name}</strong></td>
+          <td><span class="badge">${w.sport_type}</span></td>
+          <td>${w.distance_miles > 0 ? w.distance_miles + ' mi' : '—'}</td>
+          <td>${w.moving_time_min} min</td>
+          <td>${w.average_heartrate ? Math.round(w.average_heartrate) + ' bpm' : '—'}</td>
+        </tr>
+      `).join('');
+
+      renderCharts(filtered);
+    }
+
+    function renderCharts(data) {
+      const byDate = {};
+      const bySport = {};
+      [...data].reverse().forEach(w => {
+        byDate[w.date] = (byDate[w.date] || 0) + Number(w.moving_time_min || 0);
+        bySport[w.sport_type] = (bySport[w.sport_type] || 0) + Number(w.moving_time_min || 0);
+      });
+
+      const barCtx = document.getElementById('weeklyChart').getContext('2d');
+      if (barChart) barChart.destroy();
+      barChart = new Chart(barCtx, {
+        type: 'bar',
+        data: {
+          labels: Object.keys(byDate),
+          datasets: [{
+            label: 'Moving Time (Minutes)',
+            data: Object.values(byDate),
+            backgroundColor: '#f97316',
+            borderRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: '#f8fafc' } } },
+          scales: {
+            x: { ticks: { color: '#94a3b8' }, grid: { display: false } },
+            y: { ticks: { color: '#94a3b8' }, grid: { color: '#334155' } }
+          }
+        }
+      });
+
+      const splitCtx = document.getElementById('splitChart').getContext('2d');
+      if (doughnutChart) doughnutChart.destroy();
+      doughnutChart = new Chart(splitCtx, {
+        type: 'doughnut',
+        data: {
+          labels: Object.keys(bySport),
+          datasets: [{
+            data: Object.values(bySport),
+            backgroundColor: ['#f97316', '#38bdf8', '#a855f7', '#22c55e', '#eab308'],
+            borderWidth: 0
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: 'bottom', labels: { color: '#f8fafc' } } }
+        }
+      });
+    }
+
+    document.getElementById('athleteFilter').addEventListener('change', render);
+    document.getElementById('sportFilter').addEventListener('change', render);
+    loadData();
+  </script>
+</body>
+</html>
