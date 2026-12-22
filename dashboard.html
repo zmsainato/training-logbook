@@ -134,7 +134,7 @@
     let doughnutChart = null;
 
     async function loadData() {
-      const res = await fetch('/workouts.json?t=' + Date.now());
+      const res = await fetch('./workouts.json?t=' + Date.now());
       allWorkouts = await res.json();
 
       const athleteSel = document.getElementById('athleteFilter');
